@@ -78,6 +78,18 @@ public class MainActivity extends Activity {
     private static final int NATIVE_FILE_PICKER = 509;
     private static final int NATIVE_QR_SCAN = 510;
     private String nativeQrPayload = "";
+    private FrameLayout nativeConnectionPage;
+    private FrameLayout transferPage;
+    private ImageView nativeQrImage;
+    private LinearLayout transferList;
+    private TextView transferPageTitle, connectionPageStatus;
+    private Button sendingTab, receivingTab;
+    private final ArrayList<String> sentFiles = new ArrayList<>();
+    private final ArrayList<String> receivedFiles = new ArrayList<>();
+    private String transferTab = "sending";
+    private boolean showingNativeConnectionPage = false;
+    private boolean showingTransferPage = false;
+    private boolean transferReturnToConnectionPage = false;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -115,19 +127,34 @@ public class MainActivity extends Activity {
             }
         });
         nativeHotspot = new NativeHotspotController(this, new NativeHotspotController.Listener() {
-            @Override public void onStatus(String message) { if (nativeStatus != null) nativeStatus.setText(message); }
+            @Override public void onStatus(String message) {
+                if (nativeStatus != null) nativeStatus.setText(message);
+                if (connectionPageStatus != null && (message == null || !message.startsWith("Received "))) connectionPageStatus.setText(simplifyConnectionStatus(message));
+            }
             @Override public void onHostDetails(String ssid, String password, String address, int port) {
                 nativeQrPayload = "QDHOTSPOT|2|" + ssid + "|" + (password == null ? "" : password) + "|" + address + "|" + port;
-                if (nativeHostDetails != null) { nativeHostDetails.setText("Hotspot name: " + ssid + "\nPassword: " + (password == null || password.isEmpty() ? "Not required" : password) + "\nSender address: " + address + ":" + port + "\nShow the connection QR code to the receiving phone."); nativeHostDetails.setVisibility(View.VISIBLE); }
-                if (nativeQrButton != null) nativeQrButton.setVisibility(View.VISIBLE);
+                if (nativeHostDetails != null) nativeHostDetails.setVisibility(View.GONE);
+                if (nativeQrButton != null) nativeQrButton.setVisibility(View.GONE);
+                showNativeConnectionQr();
             }
             @Override public void onConnected(boolean connected, String message) {
-                if (nativeStatus != null) nativeStatus.setText(message);
-                if (disconnectNativeButton != null) disconnectNativeButton.setVisibility(connected || nativeHostDetails != null && nativeHostDetails.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
+                if (nativeStatus != null) nativeStatus.setText(connected ? "Connected" : "Not connected");
+                if (connectionPageStatus != null) connectionPageStatus.setText(connected ? "Connected · Ready to share files" : simplifyConnectionStatus(message));
+                if (disconnectNativeButton != null) disconnectNativeButton.setVisibility(connected ? View.VISIBLE : View.GONE);
                 if (nativePickFilesButton != null) nativePickFilesButton.setEnabled(connected);
             }
             @Override public void onFileReceived(File file) {
+                receivedFiles.add(0, file.getName());
+                refreshTransferList();
                 Toast.makeText(MainActivity.this, "Received: " + file.getName(), Toast.LENGTH_LONG).show();
+            }
+            @Override public void onFileSending(String name) {
+                sentFiles.add(0, name + " · Sending");
+                refreshTransferList();
+            }
+            @Override public void onFileSent(String name) {
+                for (int i = 0; i < sentFiles.size(); i++) if (sentFiles.get(i).startsWith(name + " ·")) { sentFiles.set(i, name + " · Sent"); break; }
+                refreshTransferList();
             }
         });
         refreshUi();
@@ -252,21 +279,17 @@ public class MainActivity extends Activity {
         LinearLayout nativeCard = new LinearLayout(this); nativeCard.setOrientation(LinearLayout.VERTICAL); nativeCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         android.graphics.drawable.GradientDrawable nativeBg = new android.graphics.drawable.GradientDrawable(); nativeBg.setColor(0xFFFFFFFF); nativeBg.setCornerRadius(dp(14)); nativeBg.setStroke(dp(1), 0xFFE0E7EF); nativeCard.setBackground(nativeBg);
         LinearLayout.LayoutParams nativeCardLp = params(-1, -2); nativeCardLp.topMargin = dp(9); root.addView(nativeCard, nativeCardLp);
-        nativeStatus = new TextView(this); nativeStatus.setText("Not connected · Choose Create Connection or Connect to Sender"); nativeStatus.setTextSize(13); nativeStatus.setTextColor(0xFF526477); nativeCard.addView(nativeStatus, params(-1, -2));
-        nativeHostDetails = new TextView(this); nativeHostDetails.setTextSize(12); nativeHostDetails.setTextColor(0xFF18324A); nativeHostDetails.setTextIsSelectable(true); nativeHostDetails.setVisibility(View.GONE);
-        LinearLayout.LayoutParams hostDetailsLp = params(-1, -2); hostDetailsLp.topMargin = dp(8); nativeCard.addView(nativeHostDetails, hostDetailsLp);
+        nativeStatus = new TextView(this); nativeStatus.setText("Not connected"); nativeStatus.setTextSize(13); nativeStatus.setTextColor(0xFF526477); nativeCard.addView(nativeStatus, params(-1, -2));
+        nativeHostDetails = new TextView(this); nativeHostDetails.setVisibility(View.GONE);
         createNativeButton = button("Create Connection"); LinearLayout.LayoutParams createLp = params(-1, dp(46)); createLp.topMargin = dp(10); nativeCard.addView(createNativeButton, createLp);
         connectNativeButton = button("Connect to Sender"); LinearLayout.LayoutParams connectLp = params(-1, dp(46)); connectLp.topMargin = dp(8); nativeCard.addView(connectNativeButton, connectLp);
         disconnectNativeButton = button("Disconnect"); LinearLayout.LayoutParams disconnectLp = params(-1, dp(42)); disconnectLp.topMargin = dp(8); nativeCard.addView(disconnectNativeButton, disconnectLp); disconnectNativeButton.setVisibility(View.GONE);
-        nativeQrButton = button("Show Connection QR Code"); LinearLayout.LayoutParams qrLp = params(-1, dp(44)); qrLp.topMargin = dp(8); nativeCard.addView(nativeQrButton, qrLp); nativeQrButton.setVisibility(View.GONE);
-        Button scanNativeQrButton = button("Scan Sender QR Code"); LinearLayout.LayoutParams scanQrLp = params(-1, dp(44)); scanQrLp.topMargin = dp(8); nativeCard.addView(scanNativeQrButton, scanQrLp);
-        scanNativeQrButton.setOnClickListener(v -> scanNativeQrCode());
-        nativePickFilesButton = button("Choose Files to Send"); LinearLayout.LayoutParams nativePickLp = params(-1, dp(46)); nativePickLp.topMargin = dp(8); nativeCard.addView(nativePickFilesButton, nativePickLp); nativePickFilesButton.setEnabled(false);
-        createNativeButton.setOnClickListener(v -> requestNativePermissionThenHost());
-        connectNativeButton.setOnClickListener(v -> showNativeConnectDialog());
-        nativeQrButton.setOnClickListener(v -> showNativeQrCode());
-        nativePickFilesButton.setOnClickListener(v -> pickNativeFiles());
-        disconnectNativeButton.setOnClickListener(v -> { if (nativeHotspot != null) nativeHotspot.disconnect(); if (nativeHostDetails != null) nativeHostDetails.setVisibility(View.GONE); });
+        nativeQrButton = button("Show Connection QR Code"); nativeQrButton.setVisibility(View.GONE);
+        nativePickFilesButton = button("Open File Transfers"); LinearLayout.LayoutParams nativePickLp = params(-1, dp(46)); nativePickLp.topMargin = dp(8); nativeCard.addView(nativePickFilesButton, nativePickLp); nativePickFilesButton.setEnabled(false);
+        createNativeButton.setOnClickListener(v -> { showNativeConnectionPage(); requestNativePermissionThenHost(); });
+        connectNativeButton.setOnClickListener(v -> scanNativeQrCode());
+        nativePickFilesButton.setOnClickListener(v -> showTransferPage());
+        disconnectNativeButton.setOnClickListener(v -> { if (nativeHotspot != null) nativeHotspot.disconnect(); if (nativeHostDetails != null) nativeHostDetails.setVisibility(View.GONE); if (nativeQrImage != null) nativeQrImage.setVisibility(View.GONE); });
 
         errorText = new TextView(this); errorText.setTextColor(0xFFB42318); errorText.setTextSize(12);
         LinearLayout.LayoutParams errLp = params(-1, -2); errLp.topMargin = dp(10); root.addView(errorText, errLp);
@@ -526,6 +549,15 @@ public class MainActivity extends Activity {
         if (wifiDirect != null) wifiDirect.discover(wifiMode.equals("receive"));
     }
 
+    private String simplifyConnectionStatus(String message) {
+        if (message == null) return "Preparing connection…";
+        if (message.contains("Requesting") || message.contains("Starting") || message.contains("private hotspot")) return "Preparing your private connection…";
+        if (message.contains("Waiting") || message.contains("ready")) return "Waiting for another phone to scan…";
+        if (message.contains("permission")) return "Permission required to create the connection.";
+        if (message.contains("failed") || message.contains("Could not") || message.contains("stopped")) return "Connection could not be created. Return and try again.";
+        return "Preparing your private connection…";
+    }
+
     private void requestNativePermissionThenHost() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.NEARBY_WIFI_DEVICES") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.NEARBY_WIFI_DEVICES"}, 508); return;
@@ -563,7 +595,7 @@ public class MainActivity extends Activity {
                 throw new IllegalArgumentException("This is not a valid QuickDrop connection QR code.");
             int port = Integer.parseInt(parts[5]);
             if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid sender port.");
-            String details = "Sender: " + parts[2] + "\nAddress: " + parts[4] + ":" + port + "\n\nAndroid will now ask you to approve joining this private hotspot.";
+            String details = "QuickDrop found a nearby sender. Android will ask you to approve joining the sender's private connection.";
             new AlertDialog.Builder(this).setTitle("Connect to QuickDrop sender?").setMessage(details)
                     .setNegativeButton("Cancel", (d, w) -> {})
                     .setPositiveButton("Connect", (d, w) -> {
@@ -575,16 +607,87 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showNativeQrCode() {
-        if (nativeQrPayload == null || nativeQrPayload.isEmpty()) return;
-        try {
-            com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter().encode(nativeQrPayload, com.google.zxing.BarcodeFormat.QR_CODE, 720, 720);
-            Bitmap bitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.RGB_565);
-            for (int y = 0; y < 720; y++) for (int x = 0; x < 720; x++) bitmap.setPixel(x, y, matrix.get(x, y) ? Color.BLACK : Color.WHITE);
-            ImageView image = new ImageView(this); image.setImageBitmap(bitmap); image.setPadding(dp(12), dp(12), dp(12), dp(12)); image.setAdjustViewBounds(true);
-            new AlertDialog.Builder(this).setTitle("QuickDrop Connection QR").setMessage("Scan this code to read the sender hotspot name and password, then enter them under Connect to Sender.").setView(image).setPositiveButton("Close", (d,w) -> {}).show();
-        } catch (Exception e) { Toast.makeText(this, "Could not generate connection QR code: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+    private void showNativeQrCode() { showNativeConnectionPage(); showNativeConnectionQr(); }
+
+    private void showNativeConnectionPage() {
+        if (nativeConnectionPage == null) {
+            nativeConnectionPage = new FrameLayout(this);
+            nativeConnectionPage.setBackgroundColor(0xFFF4F7FB);
+            LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL); page.setPadding(dp(20), dp(12), dp(20), dp(20));
+            LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+            Button back = button("‹ Back"); back.setTextSize(16); top.addView(back, params(dp(90), dp(44)));
+            TextView heading = sectionTitle("Create Connection"); LinearLayout.LayoutParams headingLp = new LinearLayout.LayoutParams(0, -2, 1f); headingLp.leftMargin = dp(12); top.addView(heading, headingLp);
+            page.addView(top, params(-1, dp(48)));
+            connectionPageStatus = new TextView(this); connectionPageStatus.setText("Preparing your private connection…"); connectionPageStatus.setGravity(Gravity.CENTER); connectionPageStatus.setTextSize(14); connectionPageStatus.setTextColor(0xFF526477);
+            LinearLayout.LayoutParams statusLp = params(-1, -2); statusLp.topMargin = dp(8); page.addView(connectionPageStatus, statusLp);
+            FrameLayout visual = new FrameLayout(this); visual.setBackgroundColor(Color.TRANSPARENT);
+            LinearLayout.LayoutParams visualLp = new LinearLayout.LayoutParams(-1, 0, 1f); visualLp.topMargin = dp(8); visualLp.bottomMargin = dp(8); page.addView(visual, visualLp);
+            LogoDropView largeDrop = new LogoDropView(this); largeDrop.setAnimating(true);
+            FrameLayout.LayoutParams dropLp = new FrameLayout.LayoutParams(dp(270), dp(270), Gravity.CENTER); visual.addView(largeDrop, dropLp);
+            nativeQrImage = new ImageView(this); nativeQrImage.setScaleType(ImageView.ScaleType.FIT_CENTER); nativeQrImage.setPadding(dp(12), dp(12), dp(12), dp(12));
+            android.graphics.drawable.GradientDrawable qrBg = new android.graphics.drawable.GradientDrawable(); qrBg.setColor(Color.WHITE); qrBg.setCornerRadius(dp(18)); qrBg.setStroke(dp(1), 0xFFE0E7EF); nativeQrImage.setBackground(qrBg); nativeQrImage.setElevation(dp(8));
+            FrameLayout.LayoutParams qrImageLp = new FrameLayout.LayoutParams(dp(220), dp(220), Gravity.CENTER); visual.addView(nativeQrImage, qrImageLp); nativeQrImage.setVisibility(View.GONE);
+            TextView instruction = new TextView(this); instruction.setText("Let the other phone scan this QR code to connect."); instruction.setTextColor(0xFF526477); instruction.setTextSize(13); instruction.setGravity(Gravity.CENTER);
+            page.addView(instruction, params(-1, -2));
+            LinearLayout actions = new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
+            Button transfers = button("File Transfers"); Button disconnect = button("Disconnect");
+            LinearLayout.LayoutParams half1 = new LinearLayout.LayoutParams(0, dp(48), 1); half1.rightMargin = dp(5); LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1); half2.leftMargin = dp(5);
+            actions.addView(transfers, half1); actions.addView(disconnect, half2); LinearLayout.LayoutParams actionsLp = params(-1, dp(48)); actionsLp.topMargin = dp(14); page.addView(actions, actionsLp);
+            nativeConnectionPage.addView(page, new FrameLayout.LayoutParams(-1, -1));
+            back.setOnClickListener(v -> returnToHome());
+            transfers.setOnClickListener(v -> showTransferPage());
+            disconnect.setOnClickListener(v -> { if (nativeHotspot != null) nativeHotspot.disconnect(); returnToHome(); });
+        }
+        showingNativeConnectionPage = true; showingTransferPage = false; setContentView(nativeConnectionPage);
+        if (nativeQrPayload != null && !nativeQrPayload.isEmpty()) showNativeConnectionQr();
     }
+
+    private void showNativeConnectionQr() {
+        if (nativeQrPayload == null || nativeQrPayload.isEmpty() || nativeQrImage == null) return;
+        try {
+            com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter().encode(nativeQrPayload, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640);
+            Bitmap bitmap = Bitmap.createBitmap(640, 640, Bitmap.Config.RGB_565);
+            for (int y = 0; y < 640; y++) for (int x = 0; x < 640; x++) bitmap.setPixel(x, y, matrix.get(x, y) ? Color.BLACK : Color.WHITE);
+            nativeQrImage.setImageBitmap(bitmap); nativeQrImage.setVisibility(View.VISIBLE);
+            if (connectionPageStatus != null) connectionPageStatus.setText("Connection ready · Scan to join");
+            if (showingNativeConnectionPage) setContentView(nativeConnectionPage);
+        } catch (Exception e) { Toast.makeText(this, "Could not generate connection QR code.", Toast.LENGTH_LONG).show(); }
+    }
+
+    private void showTransferPage() {
+        transferReturnToConnectionPage = showingNativeConnectionPage;
+        if (transferPage == null) {
+            transferPage = new FrameLayout(this); transferPage.setBackgroundColor(0xFFF4F7FB);
+            LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL); page.setPadding(dp(20), dp(12), dp(20), dp(20));
+            LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+            Button back = button("‹ Back"); back.setTextSize(16); top.addView(back, params(dp(90), dp(44)));
+            transferPageTitle = sectionTitle("File Transfers"); LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f); titleLp.leftMargin = dp(12); top.addView(transferPageTitle, titleLp); page.addView(top, params(-1, dp(48)));
+            LinearLayout tabs = new LinearLayout(this); tabs.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams tabsLp = params(-1, dp(48)); tabsLp.topMargin = dp(16); page.addView(tabs, tabsLp);
+            sendingTab = button("Sending"); receivingTab = button("Receiving"); LinearLayout.LayoutParams t1 = new LinearLayout.LayoutParams(0, -1, 1); t1.rightMargin = dp(5); LinearLayout.LayoutParams t2 = new LinearLayout.LayoutParams(0, -1, 1); t2.leftMargin = dp(5); tabs.addView(sendingTab,t1); tabs.addView(receivingTab,t2);
+            ScrollView listScroll = new ScrollView(this); LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, 0, 1); scrollLp.topMargin = dp(14); page.addView(listScroll, scrollLp);
+            transferList = new LinearLayout(this); transferList.setOrientation(LinearLayout.VERTICAL); listScroll.addView(transferList);
+            Button choose = button("Choose Files to Send"); LinearLayout.LayoutParams chooseLp = params(-1, dp(48)); chooseLp.topMargin = dp(12); page.addView(choose, chooseLp);
+            transferPage.addView(page, new FrameLayout.LayoutParams(-1,-1));
+            back.setOnClickListener(v -> { if (transferReturnToConnectionPage) showNativeConnectionPage(); else returnToHome(); });
+            sendingTab.setOnClickListener(v -> { transferTab = "sending"; refreshTransferList(); });
+            receivingTab.setOnClickListener(v -> { transferTab = "receiving"; refreshTransferList(); });
+            choose.setOnClickListener(v -> pickNativeFiles());
+        }
+        showingTransferPage = true; showingNativeConnectionPage = false; setContentView(transferPage); refreshTransferList();
+    }
+
+    private void refreshTransferList() {
+        if (transferList == null) return;
+        transferList.removeAllViews();
+        boolean sending = "sending".equals(transferTab);
+        ArrayList<String> items = sending ? sentFiles : receivedFiles;
+        sendingTab.setAlpha(sending ? 1f : .55f); receivingTab.setAlpha(sending ? .55f : 1f);
+        TextView label = new TextView(this); label.setText(sending ? "Files being sent / sent" : "Files received"); label.setTextSize(16); label.setTypeface(null,1); label.setTextColor(0xFF102A43); transferList.addView(label, params(-1, dp(38)));
+        if (items.isEmpty()) { TextView empty = new TextView(this); empty.setText(sending ? "No outgoing files yet." : "No incoming files yet."); empty.setTextColor(0xFF68798A); empty.setTextSize(14); empty.setPadding(dp(4),dp(14),dp(4),dp(14)); transferList.addView(empty,params(-1,-2)); }
+        else for (String name : items) { TextView row = new TextView(this); row.setText("▣  " + name); row.setTextSize(14); row.setTextColor(0xFF263746); row.setPadding(dp(12),dp(14),dp(12),dp(14)); android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(dp(12)); bg.setStroke(dp(1),0xFFE0E7EF); row.setBackground(bg); LinearLayout.LayoutParams lp = params(-1,-2); lp.bottomMargin=dp(8); transferList.addView(row,lp); }
+    }
+
+    private void returnToHome() { showingNativeConnectionPage = false; showingTransferPage = false; setContentView(shell); refreshUi(); }
 
     private void showNativeConnectDialog() {
         LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL); form.setPadding(dp(20), dp(8), dp(20), 0);
@@ -681,6 +784,8 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (drawerOpen) { toggleDrawer(false); return; }
+        if (showingTransferPage) { if (transferReturnToConnectionPage) showNativeConnectionPage(); else returnToHome(); return; }
+        if (showingNativeConnectionPage) { returnToHome(); return; }
         if (panelVisible) {
             panelVisible = false;
             setContentView(shell);

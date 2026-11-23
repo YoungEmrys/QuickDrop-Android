@@ -55,8 +55,16 @@ public class LogoDropView extends View {
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         Rect rippleSrc = new Rect(0, 0, ripple.getWidth(), ripple.getHeight());
+        float rippleScale = .78f + (.48f * phase);
+        float rippleAlpha = 210f * (1f - phase);
         RectF rippleDst = new RectF(w * .08f, h * .61f, w * .92f, h * .93f);
+        float cx = rippleDst.centerX(), cy = rippleDst.centerY();
+        canvas.save();
+        canvas.scale(rippleScale, rippleScale, cx, cy);
+        paint.setAlpha((int) rippleAlpha);
         canvas.drawBitmap(ripple, rippleSrc, rippleDst, paint);
+        canvas.restore();
+        paint.setAlpha(255);
         float dropTop = h * (.05f + .39f * phase);
         Rect dropSrc = new Rect(0, 0, drop.getWidth(), drop.getHeight());
         RectF dropDst = new RectF(w * .34f, dropTop, w * .66f, dropTop + h * .36f);

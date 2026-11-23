@@ -40,6 +40,8 @@ public final class NativeHotspotController {
         void onHostDetails(String ssid, String password, String hostAddress, int port);
         void onConnected(boolean connected, String message);
         void onFileReceived(File file);
+        void onFileSending(String name);
+        void onFileSent(String name);
     }
 
     private static final int PORT = 8989;
@@ -227,6 +229,7 @@ public final class NativeHotspotController {
                         Uri uri = copy.get(index);
                         String name = safeName(displayName(uri));
                         long size = sizes.get(index);
+                        main.post(() -> listener.onFileSending(name));
                         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
                             if (input == null) throw new Exception("Cannot open " + name);
                             out.writeUTF(name); out.writeLong(size); out.flush();
@@ -234,7 +237,7 @@ public final class NativeHotspotController {
                             while ((n = input.read(buffer)) != -1) { out.write(buffer, 0, n); sent += n; }
                             if (sent != size) throw new Exception("File changed while sending: " + name);
                         }
-                        out.flush(); status("Sent " + name);
+                        out.flush(); main.post(() -> listener.onFileSent(name)); status("Sent " + name);
                     }
                 }
                 status("All selected files sent successfully.");
