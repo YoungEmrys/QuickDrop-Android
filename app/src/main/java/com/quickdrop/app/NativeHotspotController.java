@@ -40,7 +40,8 @@ public final class NativeHotspotController {
         void onHostDetails(String ssid, String password, String hostAddress, int port);
         void onConnected(boolean connected, String message);
         void onFileReceived(File file);
-        void onFileSending(String name);
+        void onFileSending(String name, long size);
+        void onFileProgress(String name, long transferred, long total, boolean incoming);
         void onFileSent(String name);
     }
 
@@ -199,8 +200,8 @@ public final class NativeHotspotController {
             if (size < 0 || size > MAX_FILE_SIZE) throw new Exception("File size is outside the supported limit.");
             File target = uniqueFile(folder, name);
             try (FileOutputStream fileOut = new FileOutputStream(target)) {
-                byte[] buffer = new byte[64 * 1024]; long remaining = size;
-                while (remaining > 0) { int n = in.read(buffer, 0, (int)Math.min(buffer.length, remaining)); if (n < 0) throw new Exception("Transfer ended before the file was complete."); fileOut.write(buffer, 0, n); remaining -= n; }
+                byte[] buffer = new byte[64 * 1024]; long remaining = size; long received = 0;
+                while (remaining > 0) { int n = in.read(buffer, 0, (int)Math.min(buffer.length, remaining)); if (n < 0) throw new Exception("Transfer ended before the file was complete."); fileOut.write(buffer, 0, n); remaining -= n; received += n; final long done = received; main.post(() -> listener.onFileProgress(name, done, size, true)); }
             }
             StorageBridge.exportFile(folder.getAbsolutePath(), target.getName());
             final File received = target; main.post(() -> listener.onFileReceived(received));
@@ -229,12 +230,12 @@ public final class NativeHotspotController {
                         Uri uri = copy.get(index);
                         String name = safeName(displayName(uri));
                         long size = sizes.get(index);
-                        main.post(() -> listener.onFileSending(name));
+                        main.post(() -> listener.onFileSending(name, size));
                         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
                             if (input == null) throw new Exception("Cannot open " + name);
                             out.writeUTF(name); out.writeLong(size); out.flush();
                             long sent = 0; int n;
-                            while ((n = input.read(buffer)) != -1) { out.write(buffer, 0, n); sent += n; }
+                            while ((n = input.read(buffer)) != -1) { out.write(buffer, 0, n); sent += n; final long done = sent; main.post(() -> listener.onFileProgress(name, done, size, false)); }
                             if (sent != size) throw new Exception("File changed while sending: " + name);
                         }
                         out.flush(); main.post(() -> listener.onFileSent(name)); status("Sent " + name);

@@ -84,12 +84,20 @@ public class MainActivity extends Activity {
     private LinearLayout transferList;
     private TextView transferPageTitle, connectionPageStatus;
     private Button sendingTab, receivingTab;
-    private final ArrayList<String> sentFiles = new ArrayList<>();
-    private final ArrayList<String> receivedFiles = new ArrayList<>();
+    private static class TransferItem {
+        String name, path, status; long size; int progress; boolean incoming;
+        TransferItem(String n, long z, String p, boolean in) { name=n; size=z; path=p; incoming=in; status="Transferring"; }
+    }
+    private final ArrayList<TransferItem> sentFiles = new ArrayList<>();
+    private final ArrayList<TransferItem> receivedFiles = new ArrayList<>();
     private String transferTab = "sending";
     private boolean showingNativeConnectionPage = false;
     private boolean showingTransferPage = false;
     private boolean transferReturnToConnectionPage = false;
+    private FrameLayout wifiModePage;
+    private LogoDropView wifiModeAnimation;
+    private TextView wifiModePageStatus;
+    private Button wifiModeChooseButton;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -104,6 +112,7 @@ public class MainActivity extends Activity {
                 } else {
                     wifiDirectStatus.setText(message);
                 }
+                if (wifiModePageStatus != null && message != null && !message.startsWith("Searching for nearby") && !message.startsWith("No devices found yet")) wifiModePageStatus.setText(message);
                 if (wifiProgress != null) {
                     boolean busy = message != null && (message.startsWith("Searching") || message.startsWith("Invitation") || message.startsWith("Connecting") || message.startsWith("Sending") || message.startsWith("Receive error") || message.startsWith("Could not start receiving"));
                     wifiProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
@@ -117,12 +126,12 @@ public class MainActivity extends Activity {
             @Override public void onPeers(java.util.List<android.net.wifi.p2p.WifiP2pDevice> peers) { showWifiDirectPeers(peers); }
             @Override public void onConnected(boolean connected) {
                 if (connected) {
-                    logoAnimation.setAnimating(false);
                     wifiDirectStatus.setText(wifiMode.equals("receive") ? "Connected · receiving ready" : (wifiMode.equals("send") ? "Connected · Sending selected files" : "Connected · This phone is ready to receive"));
+                    if (wifiModePageStatus != null) wifiModePageStatus.setText(wifiMode.equals("receive") ? "Connected · Ready to receive files" : "Connected · Ready to send files");
                     if (wifiMode.equals("send") && !wifiSelectedFiles.isEmpty()) wifiDirect.sendFiles(new ArrayList<>(wifiSelectedFiles));
                 } else {
                     wifiPickerOpened = false;
-                    if (!wifiMode.isEmpty()) logoAnimation.setAnimating(true);
+                    if (!wifiMode.isEmpty() && wifiModePageStatus != null) wifiModePageStatus.setText(wifiMode.equals("receive") ? "Ready to receive · Waiting for a sender" : "Looking for nearby QuickDrop devices");
                 }
             }
         });
@@ -142,19 +151,26 @@ public class MainActivity extends Activity {
                 if (connectionPageStatus != null) connectionPageStatus.setText(connected ? "Connected · Ready to share files" : simplifyConnectionStatus(message));
                 if (disconnectNativeButton != null) disconnectNativeButton.setVisibility(connected ? View.VISIBLE : View.GONE);
                 if (nativePickFilesButton != null) nativePickFilesButton.setEnabled(connected);
+                if (connected) { transferTab = "sending"; showTransferPage(); }
             }
             @Override public void onFileReceived(File file) {
-                receivedFiles.add(0, file.getName());
+                TransferItem item = findTransfer(receivedFiles, file.getName());
+                if (item == null) { item = new TransferItem(file.getName(), file.length(), file.getAbsolutePath(), true); receivedFiles.add(0, item); }
+                item.progress = 100; item.status = "Received"; item.size = file.length(); item.path = file.getAbsolutePath();
                 refreshTransferList();
                 Toast.makeText(MainActivity.this, "Received: " + file.getName(), Toast.LENGTH_LONG).show();
             }
-            @Override public void onFileSending(String name) {
-                sentFiles.add(0, name + " · Sending");
-                refreshTransferList();
+            @Override public void onFileSending(String name, long size) {
+                TransferItem item = new TransferItem(name, size, "", false); sentFiles.add(0, item); refreshTransferList();
+            }
+            @Override public void onFileProgress(String name, long done, long total, boolean incoming) {
+                TransferItem item = findTransfer(incoming ? receivedFiles : sentFiles, name);
+                if (item == null) { item = new TransferItem(name, total, "", incoming); (incoming ? receivedFiles : sentFiles).add(0, item); }
+                item.size = total; item.progress = total <= 0 ? 0 : (int)Math.min(100, done * 100L / total);
+                item.status = item.progress >= 100 ? (incoming ? "Received" : "Sent") : "Transferring"; refreshTransferList();
             }
             @Override public void onFileSent(String name) {
-                for (int i = 0; i < sentFiles.size(); i++) if (sentFiles.get(i).startsWith(name + " ·")) { sentFiles.set(i, name + " · Sent"); break; }
-                refreshTransferList();
+                TransferItem item = findTransfer(sentFiles, name); if (item != null) { item.progress=100; item.status="Sent"; } refreshTransferList();
             }
         });
         refreshUi();
@@ -265,6 +281,7 @@ public class MainActivity extends Activity {
         logoAnimation = new LogoDropView(this);
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(112), dp(112)); logoLp.gravity = Gravity.CENTER_HORIZONTAL; logoLp.topMargin = dp(8);
         wifiDeviceCard.addView(logoAnimation, logoLp);
+        logoAnimation.setVisibility(View.GONE);
         TextView wifiDirectFootnote = new TextView(this);
         wifiDirectFootnote.setText("Keep both phones unlocked with QuickDrop open while connecting."); wifiDirectFootnote.setTextSize(11); wifiDirectFootnote.setTextColor(0xFF8190A0);
         LinearLayout.LayoutParams footLp = params(-1, -2); footLp.topMargin = dp(4); wifiDeviceCard.addView(wifiDirectFootnote, footLp);
@@ -522,22 +539,40 @@ public class MainActivity extends Activity {
     }
 
     private void startWifiMode(String mode) {
-        wifiMode = mode;
-        wifiPickerOpened = false;
-        if (wifiProgress != null) wifiProgress.setVisibility(View.VISIBLE);
+        wifiMode = mode; wifiPickerOpened = false;
         wifiCardTitle.setText(mode.equals("receive") ? "Sharing to you" : "Sending to nearby devices");
-        wifiDirectStatus.setText(mode.equals("receive") ? "receiving ready" : "looking for devices");
-        wifiDeviceCard.removeViews(1, Math.max(0, wifiDeviceCard.getChildCount() - 1));
-        wifiDeviceCard.addView(logoAnimation, new LinearLayout.LayoutParams(dp(112), dp(112)));
-        logoAnimation.setAnimating(true);
+        wifiDirectStatus.setText(mode.equals("receive") ? "Ready to receive" : "Looking for devices");
+        if (logoAnimation != null) logoAnimation.setAnimating(false);
         wifiSendButton.setAlpha(mode.equals("send") ? 1f : 0.72f);
         wifiReceiveButton.setAlpha(mode.equals("receive") ? 1f : 0.72f);
+        showWifiModePage();
         if (wifiDirect != null && wifiDirect.isConnected()) {
-            if (mode.equals("receive")) wifiDirectStatus.setText("receiving ready");
-            else if (wifiDirect.canSend()) wifiDirectStatus.setText(wifiSelectedFiles.isEmpty() ? "Connected · Choose files, then tap Send" : "Connected · Ready to send selected files");
+            if (mode.equals("receive")) wifiModePageStatus.setText("Ready to receive · Waiting for a sender");
+            else if (wifiDirect.canSend()) wifiModePageStatus.setText(wifiSelectedFiles.isEmpty() ? "Connected · Choose files to send" : "Connected · Ready to send selected files");
             return;
         }
         ensureWifiDirectPermission();
+    }
+
+    private void showWifiModePage() {
+        if (wifiModePage == null) {
+            wifiModePage = new FrameLayout(this); wifiModePage.setBackgroundColor(0xFFF4F7FB);
+            LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL); page.setPadding(dp(20),dp(12),dp(20),dp(20));
+            LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+            Button back = button("‹ Back"); back.setTextSize(16); top.addView(back,params(dp(90),dp(44)));
+            TextView title = sectionTitle("Wi-Fi Direct"); LinearLayout.LayoutParams tl=params(0,-2); tl.leftMargin=dp(12); tl.weight=1; top.addView(title,tl); page.addView(top,params(-1,dp(48)));
+            wifiModePageStatus = new TextView(this); wifiModePageStatus.setTextColor(0xFF526477); wifiModePageStatus.setTextSize(14); wifiModePageStatus.setGravity(Gravity.CENTER); LinearLayout.LayoutParams st=params(-1,-2); st.topMargin=dp(12); page.addView(wifiModePageStatus,st);
+            FrameLayout visual = new FrameLayout(this); LinearLayout.LayoutParams vl=new LinearLayout.LayoutParams(-1,0,1f); vl.topMargin=dp(8); page.addView(visual,vl);
+            wifiModeAnimation = new LogoDropView(this); wifiModeAnimation.setAnimating(true); visual.addView(wifiModeAnimation,new FrameLayout.LayoutParams(dp(320),dp(320),Gravity.CENTER));
+            wifiModeChooseButton = button("Choose Files to Send"); LinearLayout.LayoutParams cp=params(-1,dp(50)); cp.topMargin=dp(10); page.addView(wifiModeChooseButton,cp);
+            TextView hint=new TextView(this); hint.setText("Keep QuickDrop open while the other phone connects."); hint.setTextSize(12); hint.setTextColor(0xFF8190A0); hint.setGravity(Gravity.CENTER); LinearLayout.LayoutParams hp=params(-1,-2); hp.topMargin=dp(8); page.addView(hint,hp);
+            wifiModePage.addView(page,new FrameLayout.LayoutParams(-1,-1));
+            back.setOnClickListener(v -> { wifiModeAnimation.setAnimating(false); returnToHome(); });
+            wifiModeChooseButton.setOnClickListener(v -> chooseFilesForWifiDirect());
+        }
+        wifiModePageStatus.setText(wifiMode.equals("receive") ? "Ready to receive · Waiting for a sender" : "Looking for nearby QuickDrop devices");
+        wifiModeChooseButton.setVisibility(wifiMode.equals("send") ? View.VISIBLE : View.GONE);
+        wifiModeAnimation.setAnimating(true); setContentView(wifiModePage);
     }
 
     private void ensureWifiDirectPermission() {
@@ -623,7 +658,7 @@ public class MainActivity extends Activity {
             FrameLayout visual = new FrameLayout(this); visual.setBackgroundColor(Color.TRANSPARENT);
             LinearLayout.LayoutParams visualLp = new LinearLayout.LayoutParams(-1, 0, 1f); visualLp.topMargin = dp(8); visualLp.bottomMargin = dp(8); page.addView(visual, visualLp);
             LogoDropView largeDrop = new LogoDropView(this); largeDrop.setAnimating(true);
-            FrameLayout.LayoutParams dropLp = new FrameLayout.LayoutParams(dp(270), dp(270), Gravity.CENTER); visual.addView(largeDrop, dropLp);
+            FrameLayout.LayoutParams dropLp = new FrameLayout.LayoutParams(dp(320), dp(320), Gravity.CENTER); visual.addView(largeDrop, dropLp);
             nativeQrImage = new ImageView(this); nativeQrImage.setScaleType(ImageView.ScaleType.FIT_CENTER); nativeQrImage.setPadding(dp(12), dp(12), dp(12), dp(12));
             android.graphics.drawable.GradientDrawable qrBg = new android.graphics.drawable.GradientDrawable(); qrBg.setColor(Color.WHITE); qrBg.setCornerRadius(dp(18)); qrBg.setStroke(dp(1), 0xFFE0E7EF); nativeQrImage.setBackground(qrBg); nativeQrImage.setElevation(dp(8));
             FrameLayout.LayoutParams qrImageLp = new FrameLayout.LayoutParams(dp(220), dp(220), Gravity.CENTER); visual.addView(nativeQrImage, qrImageLp); nativeQrImage.setVisibility(View.GONE);
@@ -676,15 +711,42 @@ public class MainActivity extends Activity {
         showingTransferPage = true; showingNativeConnectionPage = false; setContentView(transferPage); refreshTransferList();
     }
 
+    private TransferItem findTransfer(ArrayList<TransferItem> list, String name) {
+        for (TransferItem item : list) if (item.name.equals(name)) return item;
+        return null;
+    }
+
     private void refreshTransferList() {
         if (transferList == null) return;
         transferList.removeAllViews();
         boolean sending = "sending".equals(transferTab);
-        ArrayList<String> items = sending ? sentFiles : receivedFiles;
+        ArrayList<TransferItem> items = sending ? sentFiles : receivedFiles;
         sendingTab.setAlpha(sending ? 1f : .55f); receivingTab.setAlpha(sending ? .55f : 1f);
-        TextView label = new TextView(this); label.setText(sending ? "Files being sent / sent" : "Files received"); label.setTextSize(16); label.setTypeface(null,1); label.setTextColor(0xFF102A43); transferList.addView(label, params(-1, dp(38)));
+        TextView label = new TextView(this); label.setText(sending ? "SENDING FILES" : "RECEIVED FILES"); label.setTextSize(13); label.setTypeface(null,1); label.setTextColor(0xFF102A43); transferList.addView(label, params(-1, dp(38)));
         if (items.isEmpty()) { TextView empty = new TextView(this); empty.setText(sending ? "No outgoing files yet." : "No incoming files yet."); empty.setTextColor(0xFF68798A); empty.setTextSize(14); empty.setPadding(dp(4),dp(14),dp(4),dp(14)); transferList.addView(empty,params(-1,-2)); }
-        else for (String name : items) { TextView row = new TextView(this); row.setText("▣  " + name); row.setTextSize(14); row.setTextColor(0xFF263746); row.setPadding(dp(12),dp(14),dp(12),dp(14)); android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(dp(12)); bg.setStroke(dp(1),0xFFE0E7EF); row.setBackground(bg); LinearLayout.LayoutParams lp = params(-1,-2); lp.bottomMargin=dp(8); transferList.addView(row,lp); }
+        else for (TransferItem item : items) {
+            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(13),dp(12),dp(13),dp(12));
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(dp(12)); bg.setStroke(dp(1),0xFFE0E7EF); card.setBackground(bg);
+            TextView name = new TextView(this); name.setText("▣  " + item.name); name.setTextSize(14); name.setTypeface(null,1); name.setTextColor(0xFF263746); card.addView(name,params(-1,-2));
+            ProgressBar bar = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); bar.setMax(100); bar.setProgress(item.progress); LinearLayout.LayoutParams bp=params(-1,dp(6)); bp.topMargin=dp(10); card.addView(bar,bp);
+            TextView state = new TextView(this); state.setText(item.status + " · " + item.progress + "%"); state.setTextSize(11); state.setTextColor(0xFF68798A); LinearLayout.LayoutParams sp=params(-1,-2); sp.topMargin=dp(5); card.addView(state,sp);
+            LinearLayout.LayoutParams lp=params(-1,-2); lp.bottomMargin=dp(9); transferList.addView(card,lp);
+            if (item.incoming) card.setOnLongClickListener(v -> { showReceivedFileDetails(item); return true; });
+        }
+    }
+
+    private void showReceivedFileDetails(TransferItem item) {
+        String size = android.text.format.Formatter.formatShortFileSize(this, item.size);
+        LinearLayout details = new LinearLayout(this); details.setOrientation(LinearLayout.VERTICAL); details.setPadding(dp(20),dp(8),dp(20),dp(8));
+        addDetailLine(details, "FILE NAME", item.name);
+        addDetailLine(details, "FILE SIZE", size);
+        addDetailLine(details, "FILE PATH", item.path == null || item.path.isEmpty() ? "Not available yet" : item.path);
+        new AlertDialog.Builder(this).setTitle("Received file details").setView(details).setPositiveButton("Close",null).show();
+    }
+
+    private void addDetailLine(LinearLayout parent, String heading, String value) {
+        TextView h=new TextView(this); h.setText(heading); h.setTextSize(11); h.setTypeface(null,1); h.setTextColor(0xFF2563EB); LinearLayout.LayoutParams hp=params(-1,-2); hp.topMargin=dp(12); parent.addView(h,hp);
+        TextView v=new TextView(this); v.setText(value); v.setTextSize(14); v.setTextColor(0xFF263746); v.setTextIsSelectable(true); LinearLayout.LayoutParams vp=params(-1,-2); vp.topMargin=dp(3); parent.addView(v,vp);
     }
 
     private void returnToHome() { showingNativeConnectionPage = false; showingTransferPage = false; setContentView(shell); refreshUi(); }
@@ -714,6 +776,12 @@ public class MainActivity extends Activity {
 
     private void showWifiDirectPeers(java.util.List<android.net.wifi.p2p.WifiP2pDevice> peers) {
         if (wifiDeviceCard == null || wifiMode.isEmpty()) return;
+        if (wifiMode.equals("receive")) {
+            while (wifiDeviceCard.getChildCount() > 1) wifiDeviceCard.removeViewAt(1);
+            wifiDirectStatus.setText("Ready to receive · Waiting for a sender");
+            if (wifiModePageStatus != null) wifiModePageStatus.setText("Ready to receive · Waiting for a sender");
+            return;
+        }
         // Keep the status and animated logo at the top; replace only device rows.
         while (wifiDeviceCard.getChildCount() > 2) wifiDeviceCard.removeViewAt(2);
         if (peers == null || peers.isEmpty()) {

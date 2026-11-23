@@ -11,23 +11,23 @@ import android.graphics.RectF;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
-/** Transparent drop animation using the original logo's own ripple artwork. */
+/** QuickDrop drop mark with large, thin, continuously expanding ripple outlines. */
 public class LogoDropView extends View {
     private final Bitmap logo;
-    private final Bitmap drop;
-    private final Bitmap ripple;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private ValueAnimator animator;
     private float phase = 0f;
     private boolean running = false;
 
     public LogoDropView(Context context) {
         super(context);
-        logo = BitmapFactory.decodeResource(context.getResources(), R.drawable.quickdrop_animation);
-        drop = Bitmap.createBitmap(logo, 184, 112, 144, 180);
-        ripple = Bitmap.createBitmap(logo, 104, 280, 304, 112);
+        Bitmap source = BitmapFactory.decodeResource(context.getResources(), R.drawable.quickdrop_animation);
+        logo = Bitmap.createBitmap(source, 184, 112, 144, 180);
         setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeWidth(getResources().getDisplayMetrics().density * 1.35f);
+        ringPaint.setColor(0xFF2796E8);
     }
 
     public void setAnimating(boolean animate) {
@@ -36,43 +36,33 @@ public class LogoDropView extends View {
         if (animate) {
             if (animator == null) {
                 animator = ValueAnimator.ofFloat(0f, 1f);
-                animator.setDuration(2300);
+                animator.setDuration(2400);
                 animator.setRepeatCount(ValueAnimator.INFINITE);
-                animator.setRepeatMode(ValueAnimator.REVERSE);
                 animator.setInterpolator(new LinearInterpolator());
                 animator.addUpdateListener(a -> { phase = (float) a.getAnimatedValue(); invalidate(); });
             }
             animator.start();
-        } else {
-            if (animator != null) animator.cancel();
-            phase = 0f;
-            invalidate();
-        }
+        } else { if (animator != null) animator.cancel(); phase = 0f; invalidate(); }
     }
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return;
-        Rect rippleSrc = new Rect(0, 0, ripple.getWidth(), ripple.getHeight());
-        float rippleScale = .78f + (.48f * phase);
-        float rippleAlpha = 210f * (1f - phase);
-        RectF rippleDst = new RectF(w * .08f, h * .61f, w * .92f, h * .93f);
-        float cx = rippleDst.centerX(), cy = rippleDst.centerY();
-        canvas.save();
-        canvas.scale(rippleScale, rippleScale, cx, cy);
-        paint.setAlpha((int) rippleAlpha);
-        canvas.drawBitmap(ripple, rippleSrc, rippleDst, paint);
-        canvas.restore();
+        float w=getWidth(), h=getHeight(); if (w<=0 || h<=0) return;
+        float cx=w/2f, cy=h*.55f;
+        float maxRadius=Math.min(w,h)*.43f;
+        // Three thin rings travel outward at staggered phases and fade smoothly.
+        for (int i=0;i<3;i++) {
+            float t=(phase + i/3f)%1f;
+            float radius=maxRadius*(.16f + .84f*t);
+            ringPaint.setAlpha((int)(185f*(1f-t)));
+            canvas.drawCircle(cx,cy,radius,ringPaint);
+        }
         paint.setAlpha(255);
-        float dropTop = h * (.05f + .39f * phase);
-        Rect dropSrc = new Rect(0, 0, drop.getWidth(), drop.getHeight());
-        RectF dropDst = new RectF(w * .34f, dropTop, w * .66f, dropTop + h * .36f);
-        canvas.drawBitmap(drop, dropSrc, dropDst, paint);
+        float dropW=w*.34f, dropH=h*.43f;
+        Rect src=new Rect(0,0,logo.getWidth(),logo.getHeight());
+        RectF dst=new RectF(cx-dropW/2f, cy-dropH*.83f, cx+dropW/2f, cy+dropH*.17f);
+        canvas.drawBitmap(logo,src,dst,paint);
     }
 
-    @Override protected void onDetachedFromWindow() {
-        if (animator != null) animator.cancel();
-        super.onDetachedFromWindow();
-    }
+    @Override protected void onDetachedFromWindow() { if (animator!=null) animator.cancel(); super.onDetachedFromWindow(); }
 }
