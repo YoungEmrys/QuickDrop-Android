@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
     private View drawerScrim;
     private boolean drawerOpen = false;
     private TextView status, folderLabel, shareLink, errorText;
-    private Button startStop, openPanel, wifiSendButton, wifiReceiveButton, menuButton;
+    private Button startStop, openPanel, wifiSendButton, wifiReceiveButton, menuButton, appsButton;
     private TextView wifiCardTitle, wifiDirectStatus, selectedFilesLabel;
     private Button chooseWifiFilesButton;
     private ProgressBar wifiProgress;
@@ -196,6 +196,9 @@ public class MainActivity extends Activity {
         menuButton.setBackgroundColor(android.graphics.Color.TRANSPARENT); menuButton.setMinWidth(0); menuButton.setMinHeight(0);
         toolbar.addView(menuButton, params(dp(52), dp(48)));
         root.addView(toolbar, params(-1, -2));
+        appsButton = button("Share an installed app");
+        LinearLayout.LayoutParams appsLp = params(-1, dp(46)); appsLp.topMargin = dp(10); root.addView(appsButton, appsLp);
+        appsButton.setOnClickListener(v -> showInstalledApps());
         menuButton.setOnClickListener(v -> toggleDrawer(true));
 
         TextView subtitle = new TextView(this);
@@ -824,6 +827,36 @@ public class MainActivity extends Activity {
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try { startActivityForResult(picker, WIFI_FILE_PICKER); }
         catch (Exception e) { Toast.makeText(this, "No file picker is available.", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void showInstalledApps() {
+        final List<AppBundleManager.AppEntry> apps = AppBundleManager.list(this);
+        if (apps.isEmpty()) { Toast.makeText(this, "No shareable installed apps were found.", Toast.LENGTH_LONG).show(); return; }
+        String[] labels = new String[apps.size()];
+        for (int i=0;i<apps.size();i++) labels[i] = apps.get(i).label + "\n" + apps.get(i).packageName + " · " + apps.get(i).version;
+        new AlertDialog.Builder(this).setTitle("Choose an app to share")
+            .setItems(labels, (dialog, which) -> exportAndSendApp(apps.get(which)))
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void exportAndSendApp(AppBundleManager.AppEntry app) {
+        if ((wifiDirect == null || !wifiDirect.isConnected()) && (nativeHotspot == null || !nativeHotspot.isConnected())) {
+            new AlertDialog.Builder(this).setTitle("Connect QuickDrop first")
+                .setMessage("Create a Wi-Fi Direct or native hotspot connection with the receiving QuickDrop phone, then choose the app again.")
+                .setPositiveButton("OK", null).show(); return;
+        }
+        Toast.makeText(this, "Preparing " + app.label + "…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                Uri bundle = AppBundleManager.exportBundle(this, app);
+                runOnUiThread(() -> {
+                    ArrayList<Uri> files = new ArrayList<>(); files.add(bundle);
+                    if (nativeHotspot != null && nativeHotspot.isConnected()) nativeHotspot.sendFiles(files);
+                    else if (wifiDirect != null && wifiDirect.isConnected()) wifiDirect.sendFiles(files);
+                    Toast.makeText(this, "App package queued for QuickDrop transfer. The receiver will get a .qdpkg bundle.", Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception e) { runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Could not prepare app").setMessage(e.getMessage()).setPositiveButton("OK", null).show()); }
+        }, "QuickDrop-App-Export").start();
     }
 
     private void openControlPanel() {

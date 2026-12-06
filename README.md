@@ -129,3 +129,15 @@ Initial limits: up to 100 files per selection and 2 GiB per file. Test on real d
 - The scanner uses the camera permission requested by the scanning component. Camera access is used only for scanning the QR code.
 - Background network behavior can still vary by Android version and device firmware. Verify by switching to another app for at least one minute on both phones, then return to QuickDrop and check that both sides still show connected and can transfer a file.
 - Browser Sharing and Wi-Fi Direct are unchanged. The native protocol remains version 2, so both phones should use the same current QuickDrop build.
+
+
+## Stage 1.14 — Installed app export and transfer
+
+- Added an **Share an installed app** action to the native QuickDrop home screen.
+- Lists launchable installed applications (excluding QuickDrop itself) with package name and version.
+- Exports the selected app's base APK and any split APKs into a single `.qdpkg` ZIP bundle.
+- Sends that bundle through the existing native Wi-Fi Direct or native hotspot file-transfer channel. No separate transfer protocol was added.
+- The receiver currently receives and stores the `.qdpkg` file like any other QuickDrop file. **Installation from the bundle is the next stage**; this update does not yet install received app bundles.
+- Requires both phones to have QuickDrop and an active native connection.
+
+This is an initial app-export/transfer stage. Test with a small app first. Some protected, work-profile, device-owner, or otherwise restricted packages may not expose readable APK paths. Android package installation always requires user approval on the receiving device.
